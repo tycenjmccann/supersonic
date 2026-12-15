@@ -1,0 +1,34 @@
+# SwiftPM and Xcode
+.build/
+.build-*/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+DerivedData/
+
+# The bundled app, and the icon the bundling script draws from the app's own code
+build/
+Resources/AppIcon.icns
+
+# What runs leave behind: logs, probe runs, pictures, sound files
+*.log
+runs/
+pictures/
+*.wav
+*.aiff
+
+# macOS and editors
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~
+
+# Never: credentials and local settings
+.env
+.env.*
+.aws/
+*.pem
+*.p12
+*.mobileprovision

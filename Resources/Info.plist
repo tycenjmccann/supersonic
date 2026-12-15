@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>SuperSonic</string>
+	<key>CFBundleExecutable</key>
+	<string>SuperSonic</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>app.supersonic.mac</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>SuperSonic</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<!-- A menu-bar app: no Dock icon, no app menu. -->
+	<key>LSUIElement</key>
+	<true/>
+	<!-- A live voice stream must not be slowed down or ended by macOS to save power. -->
+	<key>NSAppSleepDisabled</key>
+	<true/>
+	<key>NSSupportsAutomaticTermination</key>
+	<false/>
+	<key>NSSupportsSuddenTermination</key>
+	<false/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<!-- Shown by macOS when it asks for the microphone. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>SuperSonic listens through the microphone while a session is on, so you can talk to it. Your voice goes to Amazon Bedrock in your own AWS account and nowhere else.</string>
+	<!-- macOS words its own Screen Recording and Accessibility prompts and does not read these two.
+	     They are here so the reason travels with the app; onboarding shows the same words. -->
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>SuperSonic takes one picture of a window when you ask about something it cannot read as text. Nothing is recorded or kept.</string>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>SuperSonic reads the names of the buttons and fields in front of you, and clicks and types when you ask.</string>
+</dict>
+</plist>

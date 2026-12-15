@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Hardened runtime: the microphone needs to be asked for by name. -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<!-- Not sandboxed on purpose (no com.apple.security.app-sandbox): operating other apps through
+	     Accessibility, and reading the AWS sign-in in the home folder, are not possible in the sandbox. -->
+</dict>
+</plist>
