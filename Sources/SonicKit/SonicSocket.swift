@@ -3,6 +3,8 @@
 import Foundation
 
 struct SocketClosed: Error {}
+/// Another reader has taken the socket over: this one reads no more.
+struct ReaderReplaced: Error {}
 
 protocol SonicSocket: AnyObject, Sendable {
     func send(_ data: Data) async throws
@@ -53,13 +55,18 @@ final class SocketInbox: @unchecked Sendable {
         }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data?, Error>) in
+                var displaced: CheckedContinuation<Data?, Error>?
                 let ready = lock.withLock { () -> Result<Data?, Error>? in
                     if !messages.isEmpty { return .success(messages.removeFirst()) }
                     if let failure { return .failure(failure) }
                     if Task.isCancelled { return .failure(CancellationError()) }
+                    // One reader at a time. When a stream is being ended, its last frames are read
+                    // by whoever ends it; a reader still waiting here is told, not left hanging.
+                    displaced = waiter?.continuation
                     waiter = (id, continuation)
                     return nil
                 }
+                displaced?.resume(throwing: ReaderReplaced())
                 if let ready {
                     continuation.resume(with: ready)
                 } else if let timeout {

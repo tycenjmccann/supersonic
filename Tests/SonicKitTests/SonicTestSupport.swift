@@ -47,6 +47,7 @@ final class StubSocket: SonicSocket, @unchecked Sendable {
     private var isClosed = false
     private var isStalled = false
     private var isGated = false
+    private var endsAtOnce = false
     private var calls = 0
     private let inbox = SocketInbox()
 
@@ -63,6 +64,8 @@ final class StubSocket: SonicSocket, @unchecked Sendable {
         if stalled { try await Task.sleep(nanoseconds: 600_000_000_000) }  // takes no more data, and says nothing about it
         while lock.withLock({ isGated }) { try await Task.sleep(nanoseconds: 1_000_000) }  // a slow uplink
         lock.withLock { frames.append(data) }
+        // A service that has nothing left to say answers the end the moment it is written.
+        if lock.withLock({ endsAtOnce }), kinds().last == "sessionEnd" { push("completionEnd") }
     }
 
     func receive(timeout: Double?) async throws -> Data? { try await inbox.next(timeout: timeout) }
@@ -91,6 +94,8 @@ final class StubSocket: SonicSocket, @unchecked Sendable {
     func dieSilently() { lock.withLock { isClosed = true } }
     func stall() { lock.withLock { isStalled = true } }
     func gate(_ on: Bool) { lock.withLock { isGated = on } }
+    /// `completionEnd` comes back as `sessionEnd` is written, before whoever wrote it can begin to read.
+    func answerTheEndAtOnce() { lock.withLock { endsAtOnce = true } }
 
     // MARK: What it was sent
 
@@ -273,6 +278,7 @@ struct Rig {
         inner.connector = { try await dialer.dial($0) }
         inner.tick = nil  // no keeper task: the test ticks
         inner.firstFrame = 0.01
+        inner.endWait = 0.05  // these sockets never say completionEnd unless a test makes them
         inner.recoverDelays = [0, 0, 0]
         inner.resolver = aws.resolver()
         inner.hasAPIKey = { false }

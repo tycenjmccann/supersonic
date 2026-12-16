@@ -14,11 +14,11 @@ struct ToolRig {
     let progress = Box<ToolProgress>()
     let runner: ToolRunner
 
-    init(_ screen: ScreenSnapshot, options: ToolRunnerOptions = .instant) {
+    init(_ screen: ScreenSnapshot, options: ToolRunnerOptions = .instant, video: VideoParts? = nil) {
         mac = FakeMac(screen, clock: clock)
         gate = SafetyGate(clock: clock.agentClock)
         let progress = self.progress
-        runner = ToolRunner(mac: mac, sight: sight, gate: gate, options: options) { progress.add($0) }
+        runner = ToolRunner(mac: mac, sight: sight, gate: gate, options: options, video: video, onProgress: { progress.add($0) })
         gate.userSpoke("the request")
     }
 

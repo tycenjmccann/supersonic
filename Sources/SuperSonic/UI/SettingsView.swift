@@ -49,6 +49,20 @@ struct SettingsView: View {
                     .font(Theme.Typeface.text(13))
                     .foregroundStyle(Theme.Palette.ink)
             }
+            SettingsSection(
+                title: "Notes",
+                note: "What SuperSonic should know about this Mac, in your own words: which browser you use, what a command is called. Used from the next Start."
+            ) {
+                TextEditor(text: $settings.notes)
+                    .font(Theme.Typeface.text(13))
+                    .foregroundStyle(Theme.Palette.ink)
+                    .scrollContentBackground(.hidden)
+                    .padding(6)
+                    .frame(height: 58)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.Palette.surface))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.Palette.hairline))
+                    .accessibilityLabel("Notes")
+            }
             SettingsSection(title: "Shortcuts", note: settings.hotkeyProblem) {
                 VStack(alignment: .leading, spacing: 9) {
                     ShortcutLine(caps: Keycaps(hotkey: settings.toggleHotkey), text: "Start or stop a session")

@@ -87,6 +87,9 @@ final class FakeMac: MacControlling, @unchecked Sendable {
     private var lines: [String] = []
     private var stamp = 0
     private var selectAll = false
+    private var restless = false
+    private var redraw: (@Sendable (ScreenSnapshot, Int) -> ScreenSnapshot)?
+    private var keyHook: (@Sendable (String, ScreenSnapshot) -> ScreenSnapshot?)?
     private var allowed = MacPermissions(accessibility: true, screenRecording: true)
     private var screenAfter: [(String, ScreenSnapshot)] = []
     private var errors: [(String, MacControlError)] = []
@@ -119,6 +122,12 @@ final class FakeMac: MacControlling, @unchecked Sendable {
     }
     /// After that many more snapshots, the screen becomes this: an app that was too busy to answer at first.
     func showAfterSnapshots(_ count: Int, _ screen: ScreenSnapshot) { lock.withLock { later = (count, screen) } }
+    /// What each key does to the screen: a program that answers the keyboard. Nil leaves the screen as it is.
+    func onKey(_ body: @escaping @Sendable (String, ScreenSnapshot) -> ScreenSnapshot?) { lock.withLock { keyHook = body } }
+    /// What each read of the screen shows, given what is there and how many reads there have been: a clock that runs.
+    func eachSnapshot(_ body: @escaping @Sendable (ScreenSnapshot, Int) -> ScreenSnapshot) { lock.withLock { redraw = body } }
+    /// Every snapshot differs from the one before: a program that redraws without end.
+    func neverStill() { lock.withLock { restless = true } }
     /// Every action lasts this long on the test's clock.
     func takes(_ seconds: Double) { lock.withLock { lasts = seconds } }
     /// Actions whose log line starts with `prefix` do not come back until the hold is released,
@@ -171,9 +180,11 @@ final class FakeMac: MacControlling, @unchecked Sendable {
         lock.withLock {
             lines.append("snapshot")
             stamp += 1
+            if restless { current = Self.with(current, current.elements.map { $0.canType ? Self.copy($0, value: "tick \(stamp)") : $0 }) }
             // A new snapshot each time, as the real Mac module makes.
-            let taken = ScreenSnapshot(app: current.app, bundleID: current.bundleID, pid: current.pid, windowTitle: current.windowTitle,
-                                       windowFrame: current.windowFrame, elements: current.elements,
+            let shown = redraw?(current, stamp) ?? current
+            let taken = ScreenSnapshot(app: shown.app, bundleID: shown.bundleID, pid: shown.pid, windowTitle: shown.windowTitle,
+                                       windowFrame: shown.windowFrame, elements: shown.elements,
                                        takenAt: Date(timeIntervalSince1970: 2_000 + Double(stamp)))
             if let waiting = later {
                 later = waiting.left <= 1 ? nil : (waiting.left - 1, waiting.screen)
@@ -209,7 +220,10 @@ final class FakeMac: MacControlling, @unchecked Sendable {
     }
 
     func key(_ combo: String) async throws {
-        try await act("key \(combo)") { _ in if combo == "cmd+a" { self.selectAll = true } }
+        try await act("key \(combo)") { screen in
+            if combo == "cmd+a" { self.selectAll = true }
+            if let next = self.keyHook?(combo, screen) { screen = next }
+        }
     }
 
     func scroll(dx: Int, dy: Int, at point: CGPoint?) async throws {

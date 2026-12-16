@@ -113,7 +113,14 @@ extension SonicCore {
                     break
                 }
             }
-            if link !== self.link { return }  // replaced: whatever the old stream still says is ignored
+            if link !== self.link {
+                // Replaced: whatever the old stream still says is ignored, except that it has finished.
+                // Whoever is ending it waits for that, and may not have begun to read yet.
+                if let messages = try? decoder.feed(data ?? Data()), messages.contains(where: { SonicWire.unpack($0).kind == "completionEnd" }) {
+                    link.completed = true
+                }
+                return
+            }
             do {
                 for message in try decoder.feed(data ?? Data()) {
                     let (kind, body) = SonicWire.unpack(message)
@@ -122,6 +129,7 @@ extension SonicCore {
                             body["type"]?.string ?? "", body["message"]?.string ?? "", region: settings.region, model: model)
                         break
                     }
+                    if kind == "completionEnd" { link.completed = true }
                     do {
                         if kind.isEmpty { throw MalformedFrame() }
                         try onEvent(kind, body)

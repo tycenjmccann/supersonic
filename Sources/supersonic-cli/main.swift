@@ -5,6 +5,7 @@
 import Foundation
 import MacControl
 import SonicKit
+import SonicVideo
 import SuperSonicCore
 import SuperSonicTypes
 
@@ -24,8 +25,20 @@ let usage = """
       --voice <name>    Nova Sonic voice (default \(NovaSonicSession.defaultVoice))
       --vision <model>  the model behind look (default \(BedrockVision.defaultModel))
       --system <file>   a text file to use as the system prompt, to try a wording
-      --print-spec      print the system prompt and tools as JSON, and exit
+      --print-spec      print the system prompt and tools as JSON, and exit (with --video: as an agent with the video tools gets them)
       --results         print every tool result in full
+
+    Trying the prompt and the tools against the live model, on a pretend Mac (nothing on this Mac is read or touched):
+      --trial <table>   run a table of requests and count the right tool calls: base (the 39 the prompt was tuned on), windows, typing, video, chain
+      --video           give the agent the video tools (the video and chain tables always do)
+      --runs <n>        how many times each conversation is run (default 3)
+      --parallel <n>    how many conversations run at once (default 4)
+      --only <keys>     only these conversations, by key, separated by commas
+      --clips <folder>  where the spoken requests are kept as WAV files (default: a temporary folder)
+      --video-system <file>  a text file to use as the prompt's video section, to try a wording
+      --job-seconds <n> how long the pretend video model takes over a video (default 5)
+      --json <file>     write every turn of every run to a file
+      --verbose         print each conversation as it ends
 
     Make a spoken request:  say -o r.aiff "open TextEdit" && afconvert -f WAVE -d LEI16@24000 -c 1 r.aiff r.wav
     """
@@ -51,6 +64,9 @@ struct Arguments {
     var printSpec = false
     var results = false
     var system: String?
+    var videoSystem: String?
+    var trial = TrialSettings()
+    var isTrial = false
 
     init(_ raw: [String]) throws {
         var rest = raw[...]
@@ -77,6 +93,18 @@ struct Arguments {
             case "--system": system = try value(flag)
             case "--print-spec": printSpec = true
             case "--results": results = true
+            case "--trial":
+                trial.table = try value(flag)
+                isTrial = true
+            case "--video": trial.video = true
+            case "--runs": trial.runs = max(1, Int(try value(flag)) ?? 3)
+            case "--parallel": trial.parallel = max(1, Int(try value(flag)) ?? 4)
+            case "--only": trial.only = Set(try value(flag).split(separator: ",").map(String.init))
+            case "--clips": trial.clips = try value(flag)
+            case "--video-system": videoSystem = try value(flag)
+            case "--job-seconds": trial.jobSeconds = Double(try value(flag)) ?? 5
+            case "--json": trial.json = try value(flag)
+            case "--verbose": trial.verbose = true
             case "-h", "--help": throw Wav.Unreadable(description: usage)
             default: throw Wav.Unreadable(description: "Unknown option \(flag).\n\n\(usage)")
             }
@@ -128,9 +156,25 @@ final class Timeline: @unchecked Sendable {
 
 func run(_ arguments: Arguments) async -> Int32 {
     if arguments.printSpec {
-        let tools = AgentTools.all.map { JSONValue.object(["name": .string($0.name), "description": .string($0.description), "schema": $0.schema]) }
-        print(JSONValue.object(["system": .string(AgentPrompt.system), "tools": .array(tools)]).json)
+        let spec = AgentOptions().spec(video: arguments.trial.video)
+        let tools = spec.tools.map { JSONValue.object(["name": .string($0.name), "description": .string($0.description), "schema": $0.schema]) }
+        print(JSONValue.object(["system": .string(spec.system), "tools": .array(tools)]).json)
         return 0
+    }
+    if arguments.isTrial {
+        // A trial never makes a MacController: its Mac is a pretend one.
+        var settings = arguments.trial
+        settings.aws = AWSSettings(profile: arguments.profile, region: arguments.region)
+        settings.voice = arguments.voice
+        for (path, keep) in [(arguments.system, \TrialSettings.system), (arguments.videoSystem, \TrialSettings.videoSystem)] {
+            guard let path else { continue }
+            guard let text = try? String(contentsOfFile: path, encoding: .utf8), !text.isEmpty else {
+                print("Cannot read the prompt text in \(path).")
+                return 2
+            }
+            settings[keyPath: keep] = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return await TrialRunner.run(settings)
     }
     guard !arguments.turns.isEmpty else {
         print(usage)
@@ -155,6 +199,8 @@ func run(_ arguments: Arguments) async -> Int32 {
     let voice: VoiceSession
     let mac: MacControlling
     let sight: Sight
+    var video: VideoParts?
+    var drawing: DrawParts?
     if arguments.fake {
         voice = ScriptedVoice()
         mac = StillMac { timeline.say("  mac: " + $0) }
@@ -165,6 +211,14 @@ func run(_ arguments: Arguments) async -> Int32 {
         sight = BedrockVision(settings: settings, model: arguments.vision)
         let real = MacController()
         mac = arguments.dry ? DryMac(real: real) { timeline.say("  dry: " + $0) } : real
+        // A dry run does nothing to the Mac, so it records, cuts and draws nothing either.
+        if !arguments.dry {
+            drawing = DrawParts(artist: BedrockArtist(settings: settings), hand: real)
+            let movies = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+            video = VideoParts(
+                recorder: ScreenRecorder(), watcher: BedrockVideo(settings: settings), editor: VideoEditor(), files: MacFileFinder(),
+                folder: movies.appendingPathComponent("SuperSonic", isDirectory: true), player: QuickTimePlayer())
+        }
         let allowed = real.permissions
         if !allowed.accessibility { timeline.say("! This program is not allowed to use Accessibility: it cannot read or operate the Mac.") }
         if !allowed.screenRecording { timeline.say("! This program is not allowed to record the screen: look will not work.") }
@@ -178,7 +232,7 @@ func run(_ arguments: Arguments) async -> Int32 {
         }
         options.system = text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    let session = AgentSession(voice: voice, audio: audio, mac: mac, sight: sight, options: options)
+    let session = AgentSession(voice: voice, audio: audio, mac: mac, sight: sight, video: video, drawing: drawing, options: options)
     let showResults = arguments.results
     session.onStatus = { timeline.status($0) }
     session.onTrace = { event in

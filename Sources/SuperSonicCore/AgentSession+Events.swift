@@ -183,6 +183,8 @@ extension AgentSession {
     /// decides this: the words are enough.
     func stopIfAsked(_ text: String) {
         guard Self.asksToStop(text) else { return }
+        // "Stop recording" is a request for the record tool, not the order to stop everything.
+        if hasVideo, Self.namesRecording(text) { return }
         let (busy, task, race) = lock.withLock { (state.toolsInFlight > 0 || state.afterTool, state.currentTool, state.race) }
         guard busy else { return }
         gate.halt()
@@ -193,7 +195,12 @@ extension AgentSession {
         }
         task?.cancel()
         race?.finish(Reply.stopped)
+        runner.jobs.cancel()
         trace(.halted)
+    }
+
+    static func namesRecording(_ text: String) -> Bool {
+        text.lowercased().split(whereSeparator: { !$0.isLetter }).contains { $0.hasPrefix("record") }
     }
 
     static func asksToStop(_ text: String) -> Bool {

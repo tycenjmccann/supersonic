@@ -7,6 +7,7 @@ import ApplicationServices
 import MacControl
 import SonicAudio
 import SonicKit
+import SonicVideo
 import SuperSonicCore
 import SuperSonicTypes
 
@@ -91,6 +92,26 @@ enum CompositionRoot {
     ///
     /// A new voice session, audio and agent are made for every Start: one NovaSonicSession is one conversation.
     /// `config.visionModel` is nil when the user left the choice on Automatic.
+    /// What the agent is told for this session: the shipped instructions, with the user's notes at their end.
+    static func agentOptions(_ config: SessionConfig) -> AgentOptions {
+        var options = AgentOptions()
+        options.notes = config.notes
+        return options
+    }
+
+    /// Where recordings and cuts are written: a SuperSonic folder in the user's Movies.
+    static var videoFolder: URL {
+        let movies = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        return movies.appendingPathComponent("SuperSonic", isDirectory: true)
+    }
+
+    /// The real parts behind record, watch and cut.
+    static func videoParts(_ aws: AWSSettings) -> VideoParts {
+        VideoParts(
+            recorder: ScreenRecorder(), watcher: BedrockVideo(settings: aws), editor: VideoEditor(), files: MacFileFinder(), folder: videoFolder,
+            player: QuickTimePlayer())
+    }
+
     static func realAgent(_ config: SessionConfig, reports: SessionReports) -> AgentRunning {
         let voice = NovaSonicSession(settings: config.aws, voice: config.voice, model: NovaSonicSession.defaultModel)
         let sight = BedrockVision(settings: config.aws, model: config.visionModel ?? BedrockVision.defaultModel)
@@ -110,6 +131,8 @@ enum CompositionRoot {
             // The microphone could not be opened, or not reopened after the sound devices changed. AgentRunning
             // has no way to say so, so it goes to the app directly.
             real.onFailure = reports.fail
+            // The sound hardware changing, a speaker that stalled and what was done: one line each in the session log.
+            real.onNote = { text in reports.trace?(TraceLine(kind: "info", text: "sound: " + text)) }
             // Known a few seconds in, once the engine is up: without echo cancelling the user cannot talk over it.
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak real] in
                 if real?.isHalfDuplex == true {
@@ -122,7 +145,12 @@ enum CompositionRoot {
 
         // The real smoke run listens in on what the microphone delivers; the app itself never does.
         let tap = probe.map { _ in TappedAudio(audio) }
-        let session = AgentSession(voice: voice, audio: tap ?? audio, mac: mac, sight: sight)
+        let artist = BedrockArtist(settings: config.aws)
+        // Which inference profile the drawing model has in this Region is asked once: ask now, not at the first drawing.
+        Task.detached(priority: .utility) { _ = await artist.resolvedModel() }
+        let session = AgentSession(
+            voice: voice, audio: tap ?? audio, mac: mac, sight: sight, video: videoParts(config.aws),
+            drawing: DrawParts(artist: artist, hand: mac), options: agentOptions(config))
         // The user's own hands on the mouse or keyboard: the agent waits until they are still.
         inputWatcher.onUserActivity = { [weak session] _ in session?.userActivity() }
 

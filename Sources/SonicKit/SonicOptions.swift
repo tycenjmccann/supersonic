@@ -45,6 +45,9 @@ struct SonicInternals: Sendable {
     /// minute in all, so a laptop that was asleep has time to find its network again.
     var recoverDelays: [Double] = [0, 0.5, 1.5, 3, 5, 8, 12]
     var sendTimeout = 5.0
+    /// After `sessionEnd`, how long the service is given to finish and send
+    /// `completionEnd` before the socket is closed anyway.
+    var endWait = 5.0
     var resolver: CredentialResolver = .shared
     /// True when the only credential on this Mac is a Bedrock API key.
     var hasAPIKey: @Sendable () -> Bool = { !(ProcessInfo.processInfo.environment["AWS_BEARER_TOKEN_BEDROCK"] ?? "").isEmpty }

@@ -12,6 +12,14 @@ final class SonicLink: @unchecked Sendable {
     /// The frame read while checking that the stream was accepted.
     var first: Data?
 
+    /// The service has said `completionEnd` on this stream: it will send no more.
+    var completed: Bool {
+        get { flag.withLock { ended } }
+        set { flag.withLock { ended = newValue } }
+    }
+    private let flag = NSLock()
+    private var ended = false
+
     private var signer: EventSigner
     private let sendTimeout: Double
     private let lock = AsyncLock()

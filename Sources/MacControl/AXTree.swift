@@ -16,6 +16,10 @@ struct AXNodeInfo: Equatable {
     var enabled = true
     var focused = false
     var selected = false
+    /// For a long text area: the part of its text that is on screen now. Empty when the app does not say.
+    var visibleText = ""
+    /// Where the cursor sits in that part, from 0 (its start) to 1 (its end). Nil when it is out of view.
+    var cursorInVisible: Double?
 }
 
 /// A tree of Accessibility nodes that can be read one node at a time.

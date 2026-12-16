@@ -12,6 +12,8 @@ enum LaunchMode: Equatable {
     /// Start everything except onboarding, run the scripted agent for a few seconds, report and exit.
     /// `stuck` uses an agent that never finishes stopping, to prove Quit does not wait for it.
     case smoke(SmokeOptions)
+    /// Have macOS ask now whether SuperSonic may control QuickTime Player (see QuickTimePlayer), then exit.
+    case allowQuickTime
     case help
     case invalid(String)
 
@@ -23,6 +25,8 @@ enum LaunchMode: Equatable {
         SuperSonic --shot all --out <folder>
                                          draw every view, light and dark
         SuperSonic --selftest            run the built-in checks; exit code 0 when all pass
+        SuperSonic --allow-quicktime     have macOS ask now whether SuperSonic may control QuickTime Player
+                                         (needed to open a video at a moment), wait for the answer, and exit
         SuperSonic --smoke [seconds] [--stuck] [--live] [--out <file.png>]
                                          short run with no onboarding and nothing stored, then exit;
                                          --stuck gives it an agent that never finishes stopping;
@@ -106,6 +110,9 @@ enum LaunchMode: Equatable {
                     return
                 }
                 haltAfter = seconds
+            case "--allow-quicktime":
+                self = .allowQuickTime
+                return
             case "--help", "-h":
                 self = .help
                 return

@@ -87,7 +87,7 @@ public enum ScreenWords {
     /// One entry of the `see` list: "e3 text field Search, contains Jev, has the cursor".
     static func entry(_ element: ScreenElement, valueLimit: Int) -> String {
         var parts = [element.id, clean(element.role, limit: 30)]
-        let label = clean(element.label, limit: 80), value = clean(element.value, limit: valueLimit)
+        let label = clean(element.label, limit: 80), value = content(element.value, limit: valueLimit)
         if !label.isEmpty { parts.append(strip(label)) } else if !value.isEmpty, !element.canType { parts.append(strip(value)) }
         var text = parts.filter { !$0.isEmpty }.joined(separator: " ")
         if element.canType {
@@ -98,6 +98,16 @@ public enum ScreenWords {
         if element.focused { text += ", has the cursor" }
         if !element.enabled { text += ", disabled" }
         return text
+    }
+
+    /// An element's content, cut to `limit`. Content that has already lost its start (the
+    /// end of what a terminal shows, "…" in front) loses more of its start: the newest
+    /// lines, and the question a program is asking, are at the end.
+    static func content(_ text: String, limit: Int) -> String {
+        guard text.hasPrefix("…") else { return clean(text, limit: limit) }
+        let whole = clean(text, limit: .max)
+        guard whole.count > limit else { return whole }
+        return "…" + String(whole.suffix(max(0, limit - 1))).trimmingCharacters(in: .whitespaces)
     }
 
     /// Entries are separated by full stops, so an entry must not end in one.

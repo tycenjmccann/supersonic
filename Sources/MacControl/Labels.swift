@@ -4,6 +4,8 @@ import Foundation
 enum Labels {
     static let labelLimit = 120
     static let valueLimit = 240
+    /// A text area that is reported by what is on screen: enough for the lower half of a terminal.
+    static let areaLimit = 1000
 
     /// What a person would call the node, from what it says about itself.
     /// Empty when it says nothing; the snapshot may then borrow text from inside it.
@@ -44,15 +46,32 @@ enum Labels {
         }
         // Text and links already say their words in the label: do not say them twice.
         if clean(info.value, limit: labelLimit) == label { return "" }
+        // A long text area is reported by what is on screen now, not by its first lines: in
+        // a terminal those are hours old, and the question a program is asking is at the
+        // bottom. When even that is too long, the half the cursor is in is kept.
+        if info.role == "AXTextArea", !info.visibleText.isEmpty {
+            return clean(info.visibleText, limit: areaLimit, keepLines: true, keepEnd: (info.cursorInVisible ?? 0) > 0.5)
+        }
         return clean(info.value, limit: valueLimit, keepLines: true)
     }
 
-    /// One line, no runs of spaces, at most `limit` characters (then "…").
-    static func clean(_ text: String, limit: Int, keepLines: Bool = false) -> String {
+    /// One line, no runs of spaces, at most `limit` characters (then "…"). With `keepLines`
+    /// the line breaks of a document stay, and a ruled line (a row of one symbol, as terminal
+    /// programs draw) shrinks to three of it. With `keepEnd` a text that is too long loses
+    /// its start instead of its end.
+    static func clean(_ text: String, limit: Int, keepLines: Bool = false, keepEnd: Bool = false) -> String {
         if text.isEmpty { return "" }
+        if keepEnd {
+            let whole = clean(text, limit: .max, keepLines: keepLines)
+            guard whole.count > limit else { return whole }
+            var tail = Substring(whole.suffix(max(0, limit - 1)))
+            while let first = tail.first, first == "\n" || first == " " { tail.removeFirst() }
+            return "…" + tail
+        }
         var out = ""
         var pendingSpace = false
         var count = 0
+        var run = 0
         for ch in text {
             if ch.isNewline, keepLines {
                 // Keep line breaks of a document, but never blank runs of them.
@@ -64,7 +83,10 @@ enum Labels {
                 pendingSpace = !out.isEmpty && out.last != "\n"
             } else {
                 let needed = pendingSpace ? 2 : 1
-                if count + needed > limit {
+                // A row of one symbol: three of it say as much as eighty.
+                run = !pendingSpace && out.last == ch ? run + 1 : 1
+                if keepLines, run > 3, !ch.isLetter, !ch.isNumber { continue }
+                if needed > limit - count {
                     while out.last == "\n" { out.removeLast() }
                     out.append("…")
                     return out

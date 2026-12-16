@@ -93,6 +93,24 @@ import Testing
         #expect(rig.mac.actions.count == 4)
     }
 
+    @Test func theSameRowSentAgainInOtherWordsIsNotPressedTwice() async {
+        // Seen live: twelve plus thirty came to 84. The sum went out with the request to open
+        // Calculator, in the model's own words for the keys; the open's result named the keys,
+        // and the sum came again in those names before the first one's result was seen.
+        let rig = ToolRig(Screens.calculator)
+        rig.mac.after("press e20", show: calculator(showing: "42"))
+        let first = await rig.runner.run(call("click", ["targets": ["1", "2", "plus", "3", "0", "equals"]]), CallContext(batch: 1, index: 0, size: 1))
+        #expect(first.ok)
+        let pressed = rig.mac.actions
+        #expect(pressed.count == 6)
+        let again = await rig.runner.run(call("click", ["targets": ["1", "2", "Add", "3", "0", "Equals"]]), CallContext(batch: 2, index: 0, size: 1, stale: true))
+        #expect(again.text("did") == "That step was already done, so it was not done again.")
+        #expect(rig.mac.actions == pressed)
+        // Another sum is another row, also when it comes before the result was seen.
+        let other = await rig.runner.run(call("click", ["targets": ["1", "2", "Add", "3", "1", "Equals"]]), CallContext(batch: 3, index: 0, size: 1, stale: true))
+        #expect(other.text("did").hasPrefix("Clicked, in order:") && rig.mac.actions.count == 12)
+    }
+
     @Test func aRowTooLongToBeMeantIsRefused() async {
         let rig = ToolRig(Screens.calculator)
         let result = await rig.run("click", ["targets": .array(Array(repeating: "7", count: 31))])

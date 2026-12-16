@@ -2,6 +2,7 @@
 // This is the menu-bar app. The same binary can also draw its own interface
 // to PNG files, check itself, and do a short smoke run (see LaunchMode).
 import AppKit
+import MacControl
 
 // The program starts on the main thread; say so, because everything from here on is interface code.
 MainActor.assumeIsolated {
@@ -13,6 +14,17 @@ MainActor.assumeIsolated {
         exit(2)
     case .selfTest:
         exit(SelfTest.run())
+    case .allowQuickTime:
+        // No interface: the only thing on screen is macOS's own question.
+        let answered = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var allowed = false
+        Task.detached {
+            allowed = await QuickTimePlayer.askToControl()
+            answered.signal()
+        }
+        answered.wait()
+        print(allowed ? "SuperSonic may control QuickTime Player." : "SuperSonic may not control QuickTime Player (not allowed, or not answered).")
+        exit(allowed ? 0 : 1)
     case let .shot(name, out, scale):
         exit(ShotRunner.run(name: name, out: out, scale: scale))
     case let .smoke(options):

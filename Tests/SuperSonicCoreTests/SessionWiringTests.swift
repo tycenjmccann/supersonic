@@ -102,7 +102,7 @@ import Testing
         rig.voice.emit(.toolCall(call("click", ["target": "close"], id: "t1")))
         await rig.idle()
         #expect(rig.mac.actions == ["press e8 Close"])
-        #expect(rig.voice.results == [#"t1 {"did":"Clicked the button <<<Close>>>.","ok":true}"#])
+        #expect(rig.voice.results == [#"t1 {"app":"<<<Directory>>>","did":"Clicked the button <<<Close>>>.","ok":true}"#])
         await rig.session.stop()
     }
 

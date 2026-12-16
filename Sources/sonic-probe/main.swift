@@ -24,6 +24,7 @@ var arguments = Arguments(Array(CommandLine.arguments.dropFirst()))
 let status: Int32
 switch arguments.command {
 case "vision": status = await VisionProbe.run(&arguments)
+case "video": status = await VideoProbe.run(&arguments)
 case "check": status = await SignInProbe.run(&arguments)
 case "voices": status = await VoicesProbe.run(&arguments)
 case "help":

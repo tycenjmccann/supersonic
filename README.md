@@ -34,6 +34,19 @@ Short, direct requests work best:
 - "Scroll down." "Go back." "Close this window."
 - "What colour is the equals button?" (this one takes a picture, so it is a second slower)
 - "Click send." It asks first. "Yes." Then it does.
+- "Open Terminal, make a folder on the Desktop called demo, go into it and start Claude Code." Then: "Ask it to build a hello world web page." "How is it going?"
+
+- "Start recording the screen." ... "Stop recording. Cut the best twenty seconds." It says it will take a moment, then tells you when the clip is ready; the clip is in `~/Movies/SuperSonic` and on the clipboard, so Cmd+V attaches it to a post.
+- "In the video called demo, find where the chart appears." It answers with the times.
+- "Find the spot in my launch video where the logo comes in, then open the video and play it from there." It opens in QuickTime Player at that second and plays. The first time, macOS asks whether SuperSonic may control QuickTime Player (`SuperSonic --allow-quicktime` asks ahead of time).
+- A video's name is taken as it is heard: "nick roman seawalk" finds `nick_robin_c_walks.mp4`. When two names are about as near, it asks which.
+- "Open tldraw dot com and draw a cat." It thinks for about five seconds, then draws with the mouse for about ten.
+
+In Terminal it reads what is on screen now, not the old lines above. When a program there asks a question (Claude Code asking which plan to use, an installer asking yes or no), it reads you the question and waits: it never answers for you. Say your choice and it picks that line in the list. It never types `rm`, `sudo`, or a download piped into a shell.
+
+With several windows open, say which one you mean ("in the terminal, …", "on the web page in Safari, …"): it brings that app to the front and checks it is there before it types or presses anything. With nothing named, it works in the window in front.
+
+**Notes.** Settings has a Notes box for what it should know about your Mac, in your own words: "My browser is Chrome." "Start Claude Code with the command my-claude." It is told them at the next Start.
 
 Talk over it to interrupt. It stops speaking in about a third of a second.
 
@@ -99,7 +112,7 @@ The prompt and the tool descriptions were tuned against the live model: 39 reque
 
 ## What needs AWS
 
-A sign-in (profile, access keys or IAM Identity Center) with `bedrock:InvokeModel` on `amazon.nova-2-5-sonic` and on the vision model, and `bedrock:ListInferenceProfiles`. IAM Identity Center and assumed roles are read through the AWS CLI, so it has to be installed for those. Nova Sonic runs in us-east-1, us-west-2, eu-north-1 and ap-northeast-1. A Bedrock API key alone does not work: the voice stream only takes signed requests.
+A sign-in (profile, access keys or IAM Identity Center) with `bedrock:InvokeModel` on `amazon.nova-2-5-sonic` and on the vision model, and `bedrock:ListInferenceProfiles`. The video tools also call TwelveLabs Pegasus 1.5 (each question is sent twice and the first answer is used, because a single call sometimes loses the sound), and drawing calls Claude Opus 5.5; without access to those, only those tools fail, and they say so. IAM Identity Center and assumed roles are read through the AWS CLI, so it has to be installed for those. Nova Sonic runs in us-east-1, us-west-2, eu-north-1 and ap-northeast-1. A Bedrock API key alone does not work: the voice stream only takes signed requests.
 
 Your voice goes to Amazon Bedrock in your own AWS account. So does the text of the window in front when the model reads it (the names of buttons and fields and what they hold; never the content of a password field), and a screenshot only when it has to look. Nothing goes anywhere else. SuperSonic keeps no sound and no pictures. The session log in Settings is off unless you turn it on; it keeps the words of the newest 30 sessions in `~/Library/Logs/SuperSonic`, readable only by you. Its settings hold the name of your AWS profile, never a key.
 
@@ -107,6 +120,8 @@ Your voice goes to Amazon Bedrock in your own AWS account. So does the text of t
 
 - It is a voice model, not a deep planner. Long jobs across several apps need a stronger model behind it; that is not built.
 - It only knows what it has asked about. It does not watch the screen.
+- Recording the screen needs macOS 15 or later. A video over about 19 MB is shrunk before the video model sees it, and one longer than about 50 minutes is refused.
+- Drawing is a simple line drawing in the middle of the window in front. It chooses the pen itself in tldraw and Excalidraw; in other apps choose the pen first.
 - Apps that hide their contents from Accessibility (some Electron apps) are worked by picture, which is slower.
 - A voice stream lasts 8 minutes at most. SuperSonic renews it by itself and keeps the conversation.
 
@@ -115,9 +130,10 @@ Your voice goes to Amazon Bedrock in your own AWS account. So does the text of t
 | Module | Job |
 |---|---|
 | `SuperSonicTypes` | The contracts between the parts |
-| `SonicKit` | AWS sign-in and signing, the Nova Sonic stream, the vision call |
-| `MacControl` | Accessibility tree, mouse, keyboard, screenshots, opening apps |
+| `SonicKit` | AWS sign-in and signing, the Nova Sonic stream, the vision, video and drawing models |
+| `MacControl` | Accessibility tree, mouse, keyboard, screenshots, opening apps, recording the screen |
 | `SonicAudio` | Microphone and speaker on one engine with echo cancellation |
+| `SonicVideo` | Cutting a video file and making a small copy for the video model |
 | `SuperSonicCore` | Tools, prompt, safety rules, the session that ties it together |
 | `SuperSonic` | The menu-bar app: setup, the on-screen display, settings |
 

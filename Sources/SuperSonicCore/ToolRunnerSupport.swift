@@ -25,6 +25,12 @@ public struct ToolRunnerOptions: Sendable {
     public var settle: Duration = .milliseconds(120)
     /// A second wait when nothing had changed yet.
     public var settleAgain: Duration = .milliseconds(150)
+    /// After Return in a text area (a terminal): how often to look again, how many times
+    /// before a screen that holds still is believed, and how many times at most. A command
+    /// answers later than a button, and a program's question can take a second to appear.
+    public var stillPoll: Duration = .milliseconds(200)
+    public var stillLeast = 3
+    public var stillTries = 7
     /// The longest wait for an app or page to come to the front.
     public var openWait: Duration = .milliseconds(2500)
     /// How long a snapshot may be reused when nothing has acted.
@@ -47,6 +53,14 @@ public struct ToolRunnerOptions: Sendable {
     public var newsBudget = 1200
     /// The same call again within this long, after the user restated the request, is not done twice.
     public var repeatWindow: TimeInterval = 8
+    /// A burst that starts at a later step of the burst before, this soon after an earlier
+    /// step's result went out, is that burst's steps sent again (the model answers a result in
+    /// 0.2 to 0.8 s; seen live: 0.78 s).
+    public var echoWindow: TimeInterval = 1.5
+    /// The longest a background video job may run before it is given up.
+    public var videoLimit: Duration = .seconds(600)
+    /// The most moments one watch brings back.
+    public var momentsAtMost = 3
 
     public init() {}
 
@@ -57,6 +71,7 @@ public struct ToolRunnerOptions: Sendable {
         options.settle = .zero
         options.settleAgain = .zero
         options.emptyRetry = .zero
+        options.stillPoll = .zero
         options.betweenPresses = 0
         return options
     }

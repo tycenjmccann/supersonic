@@ -14,8 +14,11 @@ extension ToolRunner {
         guard let combos = KeyNames.sequence(raw), combos.count <= 6 else {
             return Reply.fail("\(ScreenWords.clean(raw, limit: 40)) is not a key. Use names such as return, escape, tab, cmd+w. To type words, use type.")
         }
+        // A paste while this request's new video is still being cut would paste something else.
+        if combos.contains("cmd+v"), let reply = nothingToPasteYet() { return reply }
         if let reply = alreadyAsked("keys|" + combos.joined(separator: ",")) { return reply }
         let before = await screen()
+        if let reply = questionBlocks(before, typing: false, keys: combos) { return reply }
         var screenNow = before
         var pressed: [String] = []
         for combo in combos {
@@ -37,8 +40,10 @@ extension ToolRunner {
                 screenNow = await freshScreen(keep: false)
             }
         }
-        let after = await settle(from: before)
-        return done("Pressed \(pressed.joined(separator: ", then ")).", before: before, after: after)
+        questionAnswered()
+        let answers = pressed.contains("return") && Self.inTextArea(nil, before)
+        let after = answers ? await settleUntilStill(from: before) : await settle(from: before)
+        return withQuestion(done("Pressed \(pressed.joined(separator: ", then ")).", before: before, after: after), on: after)
     }
 
     // MARK: - scroll
@@ -79,12 +84,22 @@ extension ToolRunner {
     // MARK: - open
 
     func open(_ arguments: JSONValue) async throws -> JSONValue {
-        guard let raw = Self.text(arguments, "name", "app", "url", "address", "target"), !raw.isEmpty else {
+        // A moment to start a video at: "play it from there".
+        let at = VideoWords.seconds(arguments["at"] ?? arguments["time"] ?? arguments["second"] ?? arguments["seconds"])
+        let raw = Self.text(arguments, "name", "video", "app", "url", "address", "target") ?? ""
+        guard !raw.isEmpty || (at != nil && video != nil) else {
             return Reply.fail("open needs the name of an app or a web address.")
         }
-        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let reply = alreadyAsked("open|" + name.lowercased()) { return reply }
+        // A path from a result may come back with the data marks it was given in.
+        let name = VideoWords.unmarked(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let reply = alreadyAsked("open|" + name.lowercased() + (at.map { "|at " + VideoWords.exact($0) } ?? "")) { return reply }
         let before = await screen()
+        if let video, let chosen = await videoToOpen(name, at: at, video) {
+            switch chosen {
+            case .reply(let reply): return reply
+            case .video(let file): return try await openVideo(file, at: at, video, before: before)
+            }
+        }
         switch OpenTarget(name) {
         case .refused(let why):
             return Reply.fail(why)
@@ -123,11 +138,30 @@ extension ToolRunner {
             noteActed()
             let after = await waitForFront(before) { $0.windowTitle != before.windowTitle || $0.app != before.app }
             return done("Opened the \(title) folder.", before: nil, after: after)
+        case .video(let file):
+            if let video { return try await openVideo(file, at: nil, video, before: before) }
+            guard Self.isFile(file) else { return Reply.fail("There is no video at that path.") }
+            try await beforeActing()
+            report("Opening \(ScreenWords.clean(file.lastPathComponent, limit: 40))", acting: true)
+            dropCache()
+            try await mac.open(url: file)
+            noteActed()
+            let after = await waitForFront(before) { $0.windowTitle != before.windowTitle || $0.app != before.app }
+            return done("Opened the video \(VideoWords.name(file)).", before: nil, after: after)
         case .app(let app):
             try await beforeActing()
             report("Opening \(ScreenWords.clean(app, limit: 40))", acting: true)
             dropCache()
-            let resolved = try await mac.open(app: app)
+            let resolved: String
+            do {
+                resolved = try await mac.open(app: app)
+            } catch let error as MacControlError {
+                // Not an app. "Open the nick robin video" is said like one: a video by that name opens instead.
+                guard let video, VideoNames.words(in: VideoWords.nameWords(name)).count >= 2,
+                      case .video(let file) = await whichVideo(["video": .string(name)], video, tool: "open")
+                else { throw error }
+                return try await openVideo(file, at: nil, video, before: before)
+            }
             noteActed()
             let wanted = resolved.lowercased()
             let isIt: (ScreenSnapshot) -> Bool = { screen in
@@ -154,7 +188,7 @@ extension ToolRunner {
     static let emptyTabs: Set<String> = ["", "start page", "new tab", "untitled", "favorites", "favourites", "about:blank"]
 
     /// Poll until the front of the screen is what was asked for, or time is up.
-    private func waitForFront(_ before: ScreenSnapshot, until arrived: (ScreenSnapshot) -> Bool) async -> ScreenSnapshot {
+    func waitForFront(_ before: ScreenSnapshot, until arrived: (ScreenSnapshot) -> Bool) async -> ScreenSnapshot {
         let deadline = clock.now() + options.openWait.asSeconds
         var after = await settle(from: nil)
         var last = (after.app, after.windowTitle)

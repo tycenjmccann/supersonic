@@ -29,7 +29,17 @@ extension ToolRunner {
     /// not clear, or needs the user's yes, and says how far it got.
     func clickInOrder(_ targets: [String]) async throws -> JSONValue {
         guard targets.count <= 30 else { return Reply.fail("That is too many things to press in one call. Give at most thirty.") }
-        if let reply = alreadyAsked("presses|" + targets.map { $0.lowercased() }.joined(separator: "|")) { return reply }
+        // The row is known by the things it presses, not by the words for them. Seen live: the
+        // sum sent as "1, 2, plus, 3, 0, equals" with the request to open Calculator, and again as
+        // "1, 2, Add, 3, 0, Equals" once the open's result had named the keys. Twelve plus thirty came to 84.
+        let screenNow = await screen()
+        let row = targets.map { words -> String in
+            if case .one(let match) = TargetFinder.choose(words, in: screenNow, for: .press) {
+                return "\(match.element.role.lowercased()) \((match.element.label.isEmpty ? words : match.element.label).lowercased())"
+            }
+            return words.lowercased()
+        }
+        if let reply = alreadyAsked("presses|" + row.joined(separator: "|")) { return reply }
         var pressed: [String] = []
         var first: ScreenSnapshot?
 

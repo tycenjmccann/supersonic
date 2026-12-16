@@ -202,7 +202,7 @@ actor SonicCore {
         } catch {
             // Every way out but a ready stream closes the socket, a cancelled
             // caller included: an open one holds a session slot on the service.
-            await letGo(link, limit: 1.0)?.value
+            await letGo(link, limit: 1.0, endWait: min(1.0, internals.endWait))?.value
             switch error {
             case is SonicError, is CancellationError: throw error
             case is AWSError:
@@ -225,28 +225,64 @@ actor SonicCore {
 
     // MARK: Closing a stream
 
-    private static func hangUp(_ link: SonicLink, politely: Bool, limit: Double) async {
-        if politely {  // frees the session on the service side at once
-            _ = try? await withDeadline(limit) {
+    private static func hangUp(_ link: SonicLink, politely: Bool, limit: Double, endWait: Double) async {
+        if politely {
+            let said = try? await withDeadline(limit) {
                 try await link.sendAll([
                     SonicWire.event("contentEnd", ["promptName": .string(link.prompt), "contentName": .string(link.audio)]),
                     SonicWire.event("promptEnd", ["promptName": .string(link.prompt)]),
                     SonicWire.event("sessionEnd", [:]),
                 ])
             }
+            // `sessionEnd` does not end the stream on the service's side: it finishes what
+            // it was generating and then sends `completionEnd`. A socket closed before that
+            // is not a clean end for the service. So the stream is read to its
+            // `completionEnd` first.
+            // (Unless it has said so already: then nothing more is coming.)
+            if said != nil, !link.completed { await untilCompletionEnd(link, within: endWait) }
         }
         _ = try? await withDeadline(2 * limit) { await link.socket.close() }
+    }
+
+    /// Reads what an ended stream still sends, up to its `completionEnd`, the socket
+    /// closing, or the wait running out. What it says is dropped: the session is over.
+    static func untilCompletionEnd(_ link: SonicLink, within seconds: Double, look: Double = 0.2) async {
+        var decoder = EventStreamDecoder()
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
+        while true {
+            // The stream's own reader may have been handed the end while this was getting ready
+            // to read (the service can answer the moment `sessionEnd` is written). So the wait
+            // is made in short looks, and each one asks first whether the end has been heard.
+            if link.completed { return }
+            let left = deadline - ProcessInfo.processInfo.systemUptime
+            guard left > 0 else { return }
+            let data: Data?
+            do {
+                data = try await link.socket.receive(timeout: min(left, look))
+            } catch is ReaderReplaced {
+                continue  // the stream's own reader took the socket for one frame: it leaves again
+            } catch {
+                return  // the socket closed
+            }
+            guard let data else { continue }  // nothing in this look
+            guard let messages = try? decoder.feed(data) else { return }  // its framing is lost
+            if messages.contains(where: { SonicWire.unpack($0).kind == "completionEnd" }) {
+                link.completed = true
+                return
+            }
+        }
     }
 
     /// Close a stream in the background. The task is kept until it is done
     /// and `stop()` waits for it, so the socket is closed whatever happens to
     /// the caller.
     @discardableResult
-    func letGo(_ link: SonicLink?, politely: Bool = true, limit: Double = 2.0) -> Task<Void, Never>? {
+    func letGo(_ link: SonicLink?, politely: Bool = true, limit: Double = 2.0, endWait: Double? = nil) -> Task<Void, Never>? {
         guard let link else { return nil }
         let id = UUID()
+        let wait = endWait ?? internals.endWait
         let closer = Task.detached { [weak self] in
-            await SonicCore.hangUp(link, politely: politely, limit: limit)
+            await SonicCore.hangUp(link, politely: politely, limit: limit, endWait: wait)
             await self?.closed(id)
         }
         closers[id] = closer

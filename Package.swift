@@ -22,17 +22,19 @@ let package = Package(
         .target(name: "SonicAudio", dependencies: ["SuperSonicTypes", "SonicAudioObjC"]),
         // AVAudioEngine raises Objective-C exceptions; this turns them into errors Swift can handle.
         .target(name: "SonicAudioObjC"),
+        // Video files on this Mac: cutting a file and making a small copy for the video model.
+        .target(name: "SonicVideo", dependencies: ["SuperSonicTypes"]),
         // The agent: tools, prompt, dispatch, safety, the session that ties voice, audio and the Mac together.
         .target(name: "SuperSonicCore", dependencies: ["SuperSonicTypes"]),
         // The menu-bar app.
         .executableTarget(
             name: "SuperSonic",
-            dependencies: ["SuperSonicTypes", "SonicKit", "MacControl", "SonicAudio", "SuperSonicCore"]
+            dependencies: ["SuperSonicTypes", "SonicKit", "MacControl", "SonicAudio", "SonicVideo", "SuperSonicCore"]
         ),
         // Headless runner for tests and demos: feeds a WAV or typed text instead of the microphone.
         .executableTarget(
             name: "supersonic-cli",
-            dependencies: ["SuperSonicTypes", "SonicKit", "MacControl", "SonicAudio", "SuperSonicCore"]
+            dependencies: ["SuperSonicTypes", "SonicKit", "MacControl", "SonicAudio", "SonicVideo", "SuperSonicCore"]
         ),
         // Live check of the voice stream alone.
         .executableTarget(name: "sonic-probe", dependencies: ["SuperSonicTypes", "SonicKit"]),
@@ -40,6 +42,7 @@ let package = Package(
         .testTarget(name: "SonicKitTests", dependencies: ["SonicKit"]),
         .testTarget(name: "MacControlTests", dependencies: ["MacControl"]),
         .testTarget(name: "SonicAudioTests", dependencies: ["SonicAudio"]),
+        .testTarget(name: "SonicVideoTests", dependencies: ["SonicVideo"]),
         .testTarget(name: "SuperSonicCoreTests", dependencies: ["SuperSonicCore"]),
     ],
     swiftLanguageModes: [.v5]

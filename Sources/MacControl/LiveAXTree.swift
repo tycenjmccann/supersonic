@@ -27,6 +27,7 @@ struct LiveAXTree: AXTree {
         info.enabled = (v[9] as? NSNumber)?.boolValue ?? true
         info.focused = (v[10] as? NSNumber)?.boolValue ?? false
         info.selected = (v[11] as? NSNumber)?.boolValue ?? false
+        Self.addVisibleText(to: &info, from: node)
         return (info, children(of: node, role: info.role, all: AXElement.elements(v[12]) ?? []))
     }
 
@@ -43,7 +44,19 @@ struct LiveAXTree: AXTree {
         info.frame = node.frame
         info.enabled = node.bool(kAXEnabledAttribute) ?? true
         info.focused = node.bool(kAXFocusedAttribute) ?? false
+        Self.addVisibleText(to: &info, from: node)
         return (info, children(of: node, role: role, all: node.elements(kAXChildrenAttribute) ?? []))
+    }
+
+    /// A terminal's text area holds hours of old lines and a document holds every page. What
+    /// matters is what is on screen now, so a long text area is asked for that part as well.
+    /// One more round trip, and only for a text area with more text than is reported anyway.
+    private static func addVisibleText(to info: inout AXNodeInfo, from node: AXElement) {
+        guard info.role == "AXTextArea", info.value.count > Labels.valueLimit,
+            let shown = node.visibleText(atMost: longestText * 2)
+        else { return }
+        info.visibleText = shown.text
+        info.cursorInVisible = shown.cursor
     }
 
     /// A table can hold ten thousand rows of which thirty show. Ask for those.

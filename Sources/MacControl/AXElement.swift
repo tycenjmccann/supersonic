@@ -50,6 +50,32 @@ struct AXElement {
         }
     }
 
+    /// The part of a text area's text that is on screen now, and where the cursor sits in it
+    /// (0 at its start, 1 at its end; nil when it is out of view). Nil when the app does not say.
+    /// Never more than `limit` characters: of a longer part, the half the cursor is in.
+    func visibleText(atMost limit: Int) -> (text: String, cursor: Double?)? {
+        guard var range = Self.range(copy(kAXVisibleCharacterRangeAttribute)), range.length > 0 else { return nil }
+        let cursor = Self.range(copy(kAXSelectedTextRangeAttribute)).flatMap { selected -> Double? in
+            let offset = selected.location - range.location
+            return offset >= 0 && offset <= range.length ? Double(offset) / Double(range.length) : nil
+        }
+        if range.length > limit {
+            if (cursor ?? 0) > 0.5 { range.location += range.length - limit }
+            range.length = limit
+        }
+        guard let wanted = AXValueCreate(.cfRange, &range) else { return nil }
+        var out: CFTypeRef?
+        let err = AXUIElementCopyParameterizedAttributeValue(ref, kAXStringForRangeParameterizedAttribute as CFString, wanted, &out)
+        guard err == .success, let text = out as? String, !text.isEmpty else { return nil }
+        return (text, cursor)
+    }
+
+    static func range(_ value: CFTypeRef?) -> CFRange? {
+        guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        return AXValueGetValue(value as! AXValue, .cfRange, &range) ? range : nil
+    }
+
     func string(_ name: String) -> String? { Self.string(copy(name)) }
     func bool(_ name: String) -> Bool? { (copy(name) as? NSNumber)?.boolValue }
     func element(_ name: String) -> AXElement? { Self.element(copy(name)) }

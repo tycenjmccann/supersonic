@@ -137,7 +137,7 @@ import Testing
     @Test func aNamedButtonIsPressedAndTheResultSaysSo() async {
         let rig = ToolRig(Screens.directory)
         let result = await rig.run("click", ["target": "the Close button"])
-        #expect(result == ["ok": true, "did": "Clicked the button <<<Close>>>."])
+        #expect(result == ["ok": true, "did": "Clicked the button <<<Close>>>.", "app": "<<<Directory>>>"])
         #expect(rig.mac.actions == ["press e8 Close"])
         #expect(rig.progress.all.contains(ToolProgress(doing: "Clicking Close", target: Screens.directory.elements[7].frame, acting: true)))
     }
@@ -208,7 +208,7 @@ import Testing
         let rig = ToolRig(Screens.directory)
         rig.sight.point = nil
         let result = await rig.run("click", ["target": "the purple star icon"])
-        #expect(result == ["ok": false, "error": "Nothing on screen matches that. Call see to check what is there."])
+        #expect(result == ["ok": false, "error": "Nothing on screen matches that. Call see to check what is there.", "app": "<<<Directory>>>"])
         #expect(rig.mac.actions.isEmpty)
     }
 

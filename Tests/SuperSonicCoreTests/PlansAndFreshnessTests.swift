@@ -147,7 +147,9 @@ import Testing
     @Test func theSameStepAskedForAfterTheResultsWereSeenIsANewStep() async {
         let rig = ToolRig(Screens.calculator)
         _ = await burst(rig, batch: 1, stale: false, ["7", "+", "5", "="])
-        // "And equals again": sent after the model had every result.
+        // "And equals again": sent well after the model had every result. (Sooner, it would be the
+        // plan's own last step coming back: the model answers a result within about a second.)
+        rig.clock.advance(by: 2)
         let more = await burst(rig, batch: 2, stale: false, ["="])
         #expect(more.first?.text("did") == "Clicked the button <<<Equals>>>.")
         #expect(rig.mac.actions.count == 5)

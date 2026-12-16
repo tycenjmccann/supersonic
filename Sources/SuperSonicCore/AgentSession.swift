@@ -21,6 +21,10 @@ public final class AgentSession: AgentRunning, @unchecked Sendable {
     /// The safety state: confirmations, stop, the user's hands.
     public let gate: SafetyGate
     let options: AgentOptions
+    /// True when the agent was given video parts: it then has record, watch and cut.
+    let hasVideo: Bool
+    /// True when the agent was given drawing parts: it then has draw.
+    let hasDrawing: Bool
 
     let lock = NSLock()
     var state = State()
@@ -88,19 +92,27 @@ public final class AgentSession: AgentRunning, @unchecked Sendable {
         var usage: (input: Int, output: Int) = (0, 0)
     }
 
-    public convenience init(voice: VoiceSession, audio: AudioIO, mac: MacControlling, sight: Sight) {
-        self.init(voice: voice, audio: audio, mac: mac, sight: sight, options: AgentOptions())
+    /// With `video`, the agent also has the video tools and the prompt section for them.
+    public convenience init(voice: VoiceSession, audio: AudioIO, mac: MacControlling, sight: Sight, video: VideoParts? = nil, drawing: DrawParts? = nil) {
+        self.init(voice: voice, audio: audio, mac: mac, sight: sight, video: video, drawing: drawing, options: AgentOptions())
     }
 
-    public init(voice: VoiceSession, audio: AudioIO, mac: MacControlling, sight: Sight, options: AgentOptions) {
+    public init(
+        voice: VoiceSession, audio: AudioIO, mac: MacControlling, sight: Sight, video: VideoParts? = nil, drawing: DrawParts? = nil,
+        options: AgentOptions
+    ) {
         self.voice = voice
         self.audio = audio
         self.options = options
+        hasVideo = video != nil
+        hasDrawing = drawing != nil
         let gate = SafetyGate(clock: options.clock)
         self.gate = gate
         let relay = ProgressRelay()
         progress = relay
-        runner = ToolRunner(mac: mac, sight: sight, gate: gate, options: options.runner, moreWaiting: { relay.moreWaiting() }) { relay.send($0) }
+        runner = ToolRunner(
+            mac: mac, sight: sight, gate: gate, options: options.runner, video: video, drawing: drawing, moreWaiting: { relay.moreWaiting() }
+        ) { relay.send($0) }
         let (stream, continuation) = AsyncStream<AgentStatus>.makeStream(bufferingPolicy: .unbounded)
         statusOut = continuation
         // One task delivers every status on the main actor, so they arrive in the order they happened.
@@ -111,6 +123,8 @@ public final class AgentSession: AgentRunning, @unchecked Sendable {
             }
         }
         relay.handler = { [weak self] update in self?.toolProgress(update) }
+        // A background video job ends in a note.
+        runner.jobs.onNote = { [weak self] text in self?.note(marked: text) }
         relay.waiting = { [weak self] in
             guard let self else { return false }
             return self.lock.withLock { self.state.toolsInFlight > 1 }
@@ -176,7 +190,8 @@ public final class AgentSession: AgentRunning, @unchecked Sendable {
         audio.onLevel = { [weak self] mic, speaker in self?.levels(mic, speaker) }
 
         do {
-            try await voice.start(system: options.system, tools: options.tools)
+            let spec = options.spec(video: hasVideo, drawing: hasDrawing)
+            try await voice.start(system: spec.system, tools: spec.tools)
             try audio.start()
             let now = clockNow()
             change { s in
@@ -212,6 +227,8 @@ public final class AgentSession: AgentRunning, @unchecked Sendable {
         task?.cancel()
         // The tool loop moves on at once; whatever the stopped tool still returns is dropped.
         race?.finish(Reply.stopped)
+        // A video job in the background stops too, and says nothing more.
+        runner.jobs.cancel()
         trace(.halted)
     }
 
@@ -259,6 +276,15 @@ public final class AgentSession: AgentRunning, @unchecked Sendable {
         let clean = ScreenWords.plain(text, limit: 400)
         guard !clean.isEmpty else { return }
         change { s in if s.running { s.notes.append(clean) } }
+    }
+
+    /// A note worded by the app's own code, in which whatever came from
+    /// outside (a video model's words, a file's name) is already between the
+    /// data marks. It keeps its marks; `note` would take them out.
+    func note(marked text: String) {
+        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        guard !line.isEmpty else { return }
+        change { s in if s.running { s.notes.append(line) } }
     }
 
     /// The user touched the mouse or keyboard (not SuperSonic's own input).
@@ -342,6 +368,9 @@ public final class AgentSession: AgentRunning, @unchecked Sendable {
         }
         task?.cancel()
         race?.finish(Reply.stopped)
+        // A video job is dropped; a recording under way is finished and its file kept.
+        runner.jobs.cancel()
+        await runner.finishRecording()
         toolIn?.finish()
         held.forEach { $0.cancel() }
         audio.onInput = nil

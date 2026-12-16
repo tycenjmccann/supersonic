@@ -30,6 +30,8 @@ final class SystemEventSink: EventSink {
             try mouse(button == .left ? .leftMouseDown : .rightMouseDown, at: p, button: button, click: click)
         case .mouseUp(let p, let button, let click):
             try mouse(button == .left ? .leftMouseUp : .rightMouseUp, at: p, button: button, click: click)
+        case .mouseDrag(let p, let button):
+            try mouse(button == .left ? .leftMouseDragged : .rightMouseDragged, at: p, button: button, click: 1)
         case .key(let code, let down, let flags):
             guard let ev = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { throw Self.failed }
             send(ev, flags: flags)

@@ -18,7 +18,7 @@ public final class MacController: MacControlling, @unchecked Sendable {
     let apps = AppIndex()
     let ownPID = ProcessInfo.processInfo.processIdentifier
     private let trusted: () -> Bool
-    private let displays: () -> [DisplayInfo]
+    let displays: () -> [DisplayInfo]
     private let layout: (Character) -> KeyboardLayout.Stroke?
     private var activationWatch: NSObjectProtocol?
 
@@ -169,8 +169,12 @@ public final class MacController: MacControlling, @unchecked Sendable {
         var button: (point: CGPoint, button: MouseButton, click: Int)?
         do {
             for event in events {
-                // Only between strokes, never with something held down.
-                if keys.isEmpty, text == nil, button == nil, cancel.isSet { throw CancellationError() }
+                // Only between strokes, never with something held down. A drag is the one
+                // exception: it can last seconds, so it stops at its next point and the
+                // button is let go there.
+                var dragging = false
+                if case .mouseDrag = event { dragging = true }
+                if keys.isEmpty, text == nil, button == nil || dragging, cancel.isSet { throw CancellationError() }
                 try sink.post(event)
                 switch event {
                 case .key(let code, let down, _):
@@ -179,6 +183,9 @@ public final class MacController: MacControlling, @unchecked Sendable {
                     text = down ? chunk : nil
                 case .mouseDown(let p, let b, let click):
                     button = (p, b, click)
+                case .mouseDrag(let p, _):
+                    // Where the pointer is now: if the run stops, the button comes up here.
+                    button?.point = p
                 case .mouseUp:
                     button = nil
                 case .mouseMove, .scroll, .pause:

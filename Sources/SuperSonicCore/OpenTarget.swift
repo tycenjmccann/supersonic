@@ -1,4 +1,4 @@
-// Telling an app from a web address from a folder, for the open tool.
+// Telling an app from a web address from a folder from a video file, for the open tool.
 import Foundation
 
 /// What `open` was asked for: a web page, a well-known folder or an app.
@@ -6,6 +6,8 @@ enum OpenTarget: Equatable {
     case web(URL)
     case folder(URL, String)
     case app(String)
+    /// A video file, by its path. Other files do not open by path: a path can name a script.
+    case video(URL)
     case refused(String)
 
     /// File endings that look like web addresses but are documents.
@@ -55,8 +57,13 @@ enum OpenTarget: Equatable {
                 return
             }
         }
-        if name.hasPrefix("/") || name.hasPrefix("~") {
-            self = .refused("SuperSonic opens apps and web addresses, not files by their path.")
+        if VideoWords.isPath(name) {
+            let file = VideoWords.fileURL(name)
+            if VideoWords.endings.contains(file.pathExtension.lowercased()) {
+                self = .video(file)
+                return
+            }
+            self = .refused("SuperSonic opens apps, web addresses and video files, not other files by their path.")
             return
         }
         self = .app(name)

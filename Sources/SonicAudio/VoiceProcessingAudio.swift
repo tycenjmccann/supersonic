@@ -25,15 +25,34 @@ struct PlaybackQueue<Buffer> {
     private(set) var generation = 0
     /// When it last ran empty.
     private(set) var idleSince = 0.0
+    /// When voice was last added, or last reported as heard.
+    private(set) var movedAt = 0.0
     private var lastID = 0
+    private var lengths: [Int: Double] = [:]
 
     var isPlaying: Bool { !waiting.isEmpty }
+    /// Seconds of voice still to be heard.
+    var owed: Double { waiting.reduce(0) { $0 + (lengths[$1.id] ?? 0) } }
 
-    mutating func add(_ buffer: Buffer) -> (id: Int, generation: Int) {
+    mutating func add(_ buffer: Buffer, seconds: Double = 0, now: Double = 0) -> (id: Int, generation: Int) {
         lastID += 1
         waiting.append((lastID, buffer))
+        lengths[lastID] = seconds
+        movedAt = now
         return (lastID, generation)
     }
+
+    /// Voice is waiting and none of it has been reported as heard for longer than the
+    /// next piece lasts plus `slack`: the speaker has stalled. Seen live: the app
+    /// believed it was speaking for 103 seconds after 12 seconds of words, and held
+    /// back everything it had to say next.
+    func stalled(now: Double, slack: Double) -> Bool {
+        guard let next = waiting.first else { return false }
+        return now - movedAt > (lengths[next.id] ?? 0) + slack
+    }
+
+    /// Something is being done about a stall: give it the same patience again.
+    mutating func nudged(now: Double) { movedAt = now }
 
     /// This buffer has sounded, and so has everything queued before it. A
     /// player also reports its buffers when its engine is stopped under it
@@ -41,15 +60,19 @@ struct PlaybackQueue<Buffer> {
     /// for the next engine.
     mutating func played(id: Int, generation: Int, engineRunning: Bool = true, now: Double) {
         guard engineRunning, generation == self.generation, let i = waiting.firstIndex(where: { $0.id == id }) else { return }
+        for gone in waiting[...i] { lengths[gone.id] = nil }
         waiting.removeFirst(i + 1)
+        movedAt = now
         if waiting.isEmpty { idleSince = now }
     }
 
     /// The user interrupted: nothing of it is to be heard.
     mutating func flush(now: Double) {
         waiting.removeAll()
+        lengths.removeAll()
         generation += 1
         idleSince = now
+        movedAt = now
     }
 
     /// The engine is going away with buffers still scheduled on it. They stay
@@ -131,6 +154,8 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
     var gate = MicGate()
     private var meter = LevelMeter()
     private var ticker: DispatchSourceTimer?
+    private var stallTries = 0  // cures tried for the voice that is waiting now
+    private var notes: (@Sendable (String) -> Void)?
     // On `work` only.
     private(set) var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
@@ -138,6 +163,8 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
     private var scheduledThrough = 0  // ids are handed to the player in order, once per engine
     private var observer: NSObjectProtocol?
     private var listeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    /// False in tests that run the speaker side on a real engine: the microphone is never opened.
+    private let microphone: Bool
 
     // MARK: - AudioIO
 
@@ -158,13 +185,23 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
         set { lock.withLock { failure = newValue } }
     }
 
+    /// Things worth a line in a log: the sound hardware changed, the speaker stalled and
+    /// what was done about it. One plain sentence each. Not on the main thread.
+    public var onNote: (@Sendable (String) -> Void)? {
+        get { lock.withLock { notes } }
+        set { lock.withLock { notes = newValue } }
+    }
+
     public var isPlaying: Bool { lock.withLock { queue.isPlaying } }
     public var isMuted: Bool { lock.withLock { gate.muted } }
     /// Voice processing could not start on these devices: the microphone is
     /// closed while the model speaks, so the user cannot talk over it.
     public var isHalfDuplex: Bool { lock.withLock { gate.halfDuplex } }
 
-    public init() {
+    public convenience init() { self.init(microphone: true) }
+
+    init(microphone: Bool) {
+        self.microphone = microphone
         // The engine's own notice does not always come when the default device moves: ask the system as well.
         for selector in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice] {
             var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
@@ -189,11 +226,13 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
     /// when it is up. It throws only what is known right away (no permission);
     /// a microphone that cannot be opened is reported through `onFailure`.
     public func start() throws {
-        let permission = AVCaptureDevice.authorizationStatus(for: .audio)
-        if permission == .denied || permission == .restricted { throw SonicAudioError(Self.noPermission) }
+        if microphone {
+            let permission = AVCaptureDevice.authorizationStatus(for: .audio)
+            if permission == .denied || permission == .restricted { throw SonicAudioError(Self.noPermission) }
+        }
         guard let mine = begin() else { return }
         work.async { [self] in
-            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            if microphone, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
                 // The first start makes macOS ask. The engine waits for the answer here, off the caller's thread.
                 let answered = DispatchSemaphore(value: 0)
                 AVCaptureDevice.requestAccess(for: .audio) { _ in answered.signal() }
@@ -223,11 +262,46 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
     }
 
     private func tick() {
+        let now = Self.now
         lock.lock()
         let pair = meter.next()
         let level = self.level
+        if !queue.isPlaying { stallTries = 0 }
+        var cure: StallCure?
+        var owed = 0.0
+        var mine = 0
+        if capturing, queue.stalled(now: now, slack: Self.stallSlack) {
+            cure = Self.cure(afterTries: stallTries)
+            stallTries += 1
+            owed = queue.owed
+            if cure == .rebuild {
+                queue.nudged(now: now)
+                epoch += 1
+                mine = epoch
+            } else {
+                queue.flush(now: now)
+                carry = nil
+            }
+        }
+        let notes = self.notes
         lock.unlock()
         level?(pair.mic, pair.speaker)
+        guard let cure else { return }
+        let waited = String(format: "%.1f", owed)
+        switch cure {
+        case .rebuild:
+            notes?("The speaker stopped with \(waited) seconds of voice still to play. Starting the sound engine again.")
+            work.async { [self] in open(mine, attempt: 1) }
+        case .drop:
+            notes?("The speaker stopped again. \(waited) seconds of voice were dropped so the conversation can go on.")
+            work.async { [self] in
+                guard let player else { return }
+                try? Self.guarded {
+                    player.stop()
+                    if self.engine?.isRunning == true { player.play() }
+                }
+            }
+        }
     }
 
     /// Returns at once; the engine is taken down behind it. Nothing queued is played.
@@ -254,7 +328,8 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
         var bytes = carry.map { Data([$0]) + pcm } ?? pcm
         carry = bytes.count % 2 == 1 ? bytes.popLast() : nil
         guard let buffer = PCM.buffer(bytes) else { lock.unlock(); return }
-        let (id, generation) = queue.add(buffer)
+        let seconds = buffer.format.sampleRate > 0 ? Double(buffer.frameLength) / buffer.format.sampleRate : 0
+        let (id, generation) = queue.add(buffer, seconds: seconds, now: now)
         gate.voiceStarts(now: now)
         lock.unlock()
         work.async { [self] in schedule(id, buffer, generation) }
@@ -323,7 +398,7 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
         close()
         var half = false
         do {
-            try build(voiceProcessing: true)
+            try build(voiceProcessing: microphone)
         } catch {
             // No echo cancellation on these devices: half duplex rather than a model that hears itself.
             if (try? build(voiceProcessing: false)) != nil {
@@ -344,7 +419,10 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
         gate.warmUpDue = !half
         gate.warmUntil = 0
         if !pending.isEmpty { gate.voiceStarts(now: now) }
+        queue.nudged(now: now)
+        let notes = self.notes
         lock.unlock()
+        notes?(half ? "The sound engine is running without echo cancelling." : "The sound engine is running.")
         for (id, buffer) in pending { schedule(id, buffer, generation) }
     }
 
@@ -353,22 +431,25 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
         let p = AVAudioPlayerNode()
         var format: AVAudioFormat?
         try Self.guarded {
-            let input = e.inputNode
-            if voiceProcessing {
-                try input.setVoiceProcessingEnabled(true)
-                // Voice processing turns other apps' sound down while it runs. The least macOS offers,
-                // so the user's music is not flattened.
-                input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+            if self.microphone {
+                let input = e.inputNode
+                if voiceProcessing {
+                    try input.setVoiceProcessingEnabled(true)
+                    // Voice processing turns other apps' sound down while it runs. The least macOS offers,
+                    // so the user's music is not flattened.
+                    input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+                }
+                self.prepare?(e, voiceProcessing)
+                let f = input.outputFormat(forBus: 0)
+                guard Self.usable(f) else { throw SonicAudioError("the input has no format") }
+                // The tap takes whatever the input delivers (format nil): a tap format can never disagree with the hardware.
+                input.installTap(onBus: 0, bufferSize: 960, format: nil) { [weak self] buf, _ in self?.tapped(buf) }
+                format = f
             }
-            self.prepare?(e, voiceProcessing)
-            let f = input.outputFormat(forBus: 0)
-            guard Self.usable(f) else { throw SonicAudioError("the input has no format") }
-            // The tap takes whatever the input delivers (format nil): a tap format can never disagree with the hardware.
-            input.installTap(onBus: 0, bufferSize: 960, format: nil) { [weak self] buf, _ in self?.tapped(buf) }
             // The model's voice on the same engine: it is what the echo canceller subtracts.
             e.attach(p)
             e.connect(p, to: e.mainMixerNode, format: PCM.playable)
-            if voiceProcessing {
+            if voiceProcessing, let f = format {
                 // The voice-processing unit runs both directions at one rate; a mixer left at another does not start.
                 let channels = max(1, e.outputNode.inputFormat(forBus: 0).channelCount)
                 guard let out = AVAudioFormat(standardFormatWithSampleRate: f.sampleRate, channels: channels) else {
@@ -379,7 +460,6 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
             e.mainMixerNode.installTap(onBus: 0, bufferSize: 960, format: nil) { [weak self] buf, when in self?.rendered(buf, when) }
             try e.start()
             p.play()
-            format = f
         }
         engine = e
         player = p
@@ -397,7 +477,7 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
         lock.withLock { queue.engineGone() }
         if let e = engine {
             try? Self.guarded {
-                e.inputNode.removeTap(onBus: 0)
+                if self.microphone { e.inputNode.removeTap(onBus: 0) }
                 e.mainMixerNode.removeTap(onBus: 0)
                 self.player?.stop()
                 e.stop()
@@ -416,9 +496,15 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
         do {
             try Self.guarded {
                 player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self, weak engine] _ in
-                    guard let self else { return }
-                    let (running, now) = (engine?.isRunning == true, Self.now)
-                    self.lock.withLock { self.queue.played(id: id, generation: generation, engineRunning: running, now: now) }
+                    // The player gives this notice while holding a lock of its own, and `player.stop()`
+                    // (the user talked over the voice) waits for that lock while holding the engine's.
+                    // Asking the engine anything from here jams both for good: seen live, no sound for
+                    // the rest of the session. So nothing is asked here; the question goes to `work`.
+                    self?.work.async {
+                        guard let self else { return }
+                        let (running, now) = (engine?.isRunning == true, Self.now)
+                        self.lock.withLock { self.queue.played(id: id, generation: generation, engineRunning: running, now: now) }
+                    }
                 }
                 if !player.isPlaying { player.play() }
             }
@@ -431,13 +517,16 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
 
     func hardwareChanged(_ event: HardwareEvent) {
         guard let e = engine else { return }
-        let same = built == e.inputNode.outputFormat(forBus: 0)
+        // Asked before `lock` is taken: nothing of the engine's is ever called while holding it.
+        let same = !microphone || built == e.inputNode.outputFormat(forBus: 0)
+        let running = e.isRunning
         lock.lock()
-        let reopen = Self.reopens(event, capturing: capturing, engineRunning: e.isRunning, sameFormat: same)
+        let reopen = Self.reopens(event, capturing: capturing, engineRunning: running, sameFormat: same)
         if reopen { epoch += 1 }
         let mine = epoch
         lock.unlock()
         guard reopen else { return }
+        lock.withLock { notes }?(event == .defaultDevice ? "The sound device changed. Starting the sound engine again." : "The sound hardware changed its settings. Starting the sound engine again.")
         // One change brings several notices (the engine's and the system's): let them settle, the newest wins.
         work.asyncAfter(deadline: .now() + 0.3) { [self] in open(mine, attempt: 1) }
     }
@@ -462,6 +551,21 @@ public final class VoiceProcessingAudio: AudioIO, @unchecked Sendable {
     private func current(_ mine: Int) -> Bool { lock.withLock { capturing && epoch == mine } }
 
     // MARK: - Decisions (no hardware)
+
+    /// How long voice may wait unheard, beyond its own length, before the speaker counts
+    /// as stalled. Starting voice processing takes most of a second; this is well past it.
+    static let stallSlack = 4.0
+
+    enum StallCure: Equatable {
+        /// Build the engine again: what waited is played on the new one.
+        case rebuild
+        /// That was tried: drop the voice, so the conversation can go on.
+        case drop
+    }
+
+    /// The first stall of a stretch of voice is answered by building the engine again;
+    /// if the same voice stalls again, it is dropped rather than waited on for ever.
+    static func cure(afterTries tries: Int) -> StallCure { tries == 0 ? .rebuild : .drop }
 
     /// A format an engine can be built on. A device on its way in or out reports none (0 Hz, no channels).
     static func usable(_ format: AVAudioFormat) -> Bool { format.sampleRate > 0 && format.channelCount > 0 }

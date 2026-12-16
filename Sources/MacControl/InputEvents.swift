@@ -13,6 +13,8 @@ enum InputEvent: Equatable {
     /// `click` is 1 for a first press, 2 for the second press of a double click.
     case mouseDown(CGPoint, MouseButton, click: Int)
     case mouseUp(CGPoint, MouseButton, click: Int)
+    /// The pointer moves there with the button held down.
+    case mouseDrag(CGPoint, MouseButton)
     /// A key by its place on the keyboard, with the modifier bits held at that moment.
     case key(code: UInt16, down: Bool, flags: UInt64)
     /// Text as text, whatever the keyboard layout.

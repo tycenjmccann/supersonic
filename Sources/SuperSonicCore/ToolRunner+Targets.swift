@@ -27,7 +27,7 @@ extension ToolRunner {
             if cut { more.append("Long text is shown from its start only; that is all that can be read here.") }
             if !more.isEmpty { fields["more"] = .string(more.joined(separator: " ")) }
         }
-        return .object(fields)
+        return withQuestion(.object(fields), on: snapshot)
     }
 
     // MARK: - click
@@ -41,6 +41,7 @@ extension ToolRunner {
             return Reply.fail("click needs a target: a few words for the thing, or a handle from see.")
         }
         let double = Self.flag(arguments, "double")
+        if let reply = try await chooseInTerminal(words) { return reply }
         switch try await find(words, for: .press, tool: "click") {
         case .reply(let reply):
             return reply
@@ -85,10 +86,13 @@ extension ToolRunner {
             return Reply.fail("That text is a command that \(what). SuperSonic never types such commands. Tell the user.")
         }
         let submit = Self.flag(arguments, "submit")
+        let rewrite = Self.flag(arguments, "replace")
         let into = Self.text(arguments, "into", "field", "target") ?? ""
         var before = await screen()
         var field: ScreenElement?
         var replace = false
+        // Typing where the cursor is, with a terminal's question showing: the answer is the user's.
+        if into.isEmpty, let reply = questionBlocks(before, typing: true) { return reply }
 
         if !into.isEmpty {
             switch try await find(into, for: .type, tool: "type") {
@@ -123,6 +127,24 @@ extension ToolRunner {
             }
         }
 
+        // A longer field (a post, a message, a note): the text is added, unless the call says to
+        // rewrite. Then what is there is replaced, but only when SuperSonic typed all of it.
+        // Seen live: asked to improve a post it had drafted, the model typed the new post into
+        // the box that still held the old one.
+        var draft: String?
+        if let field, !field.value.isEmpty, !replace {
+            let key = Self.fieldKey(field, before)
+            // The very text it typed here last, in this same request, is already there: not twice.
+            if let last = lastTyped, last.field == key, last.text == text, last.request == gate.utteranceCount, text.count >= 12, field.value.hasSuffix(text) {
+                return Reply.ok("That text is already in \(ScreenWords.name(field)), so it was not typed again.")
+            }
+            if rewrite {
+                guard drafts[key] == field.value else {
+                    return Reply.fail("\(ScreenWords.name(field)) holds text SuperSonic did not type, so it was not replaced. Ask the user before removing their text.")
+                }
+                draft = field.value
+            }
+        }
         if let reply = alreadyAsked("type|\(text)|\(field?.label ?? "")|\(submit)") { return reply }
         // Return is the risky half: in a message box it sends.
         let risk = submit ? SafetyRules.risk(key: "return", on: before, focus: field) : nil
@@ -139,21 +161,31 @@ extension ToolRunner {
                 return Reply.fail("The user said no, so Return was not pressed. The text is still in the field.")
             case .ask:
                 if heldText != text {
-                    try await enter(text, into: field, replace: replace)
+                    try await enter(text, into: field, replace: replace, draft: draft)
                     heldText = text
                 }
                 return Reply.confirm(risk.question, tool: "type", did: "Typed the text\(Self.place(field)). Return was not pressed.")
             }
         }
-        if !alreadyTyped { try await enter(text, into: field, replace: replace) }
+        if !alreadyTyped { try await enter(text, into: field, replace: replace, draft: draft) }
         if submit {
             try await beforeActing()
             report("Pressing return", target: field?.frame, acting: true)
             try await mac.key("return")
             typedTail = ""
         }
-        let after = await settle(from: before)
-        var did = alreadyTyped ? "Pressed Return. The text was already in the field." : "Typed the text\(Self.place(field))\(submit ? " and pressed Return" : "")."
+        if into.isEmpty { questionAnswered() }
+        let after = submit && Self.inTextArea(field, before) ? await settleUntilStill(from: before) : await settle(from: before)
+        if let field {
+            // What the field holds now is SuperSonic's own when it was empty, or its own, before.
+            let key = Self.fieldKey(field, before)
+            let own = field.value.isEmpty || drafts[key] == field.value || replace
+            let now = after.elements.first(where: { $0.role == field.role && $0.label == field.label && $0.canType })?.value
+            drafts[key] = own && !submit ? now : nil
+            lastTyped = (key, text, gate.utteranceCount)
+        }
+        var did = alreadyTyped ? "Pressed Return. The text was already in the field."
+            : "\(draft == nil ? "Typed the text" : "Replaced what was there with the text")\(Self.place(field))\(submit ? " and pressed Return" : "")."
         // Cheap to know: whether the field shows the text. Not after Return, which often clears it.
         if !submit, let field, !Self.isSecret(field),
             let same = after.elements.first(where: { $0.role == field.role && $0.label == field.label && $0.canType }) ?? after.elements.first(where: \.focused),
@@ -161,31 +193,41 @@ extension ToolRunner {
         {
             did += " The field does not show it, so check it went in."
         }
-        return done(did, before: before, after: after)
+        return withQuestion(done(did, before: before, after: after), on: after)
     }
 
-    /// Put the cursor in the field and type.
-    private func enter(_ text: String, into field: ScreenElement?, replace: Bool) async throws {
+    /// Put the cursor in the field and type. `draft`: the field's own text, typed by SuperSonic
+    /// earlier, which this text takes the place of.
+    private func enter(_ text: String, into field: ScreenElement?, replace: Bool, draft: String? = nil) async throws {
         try await beforeActing()
         report("Typing", target: field?.frame, acting: true)
         dropCache()
-        var replace = replace
+        var replace = replace || draft != nil
         if let field {
             if !field.focused {
                 do { try await mac.focus(field) } catch { try await mac.press(field) }
             }
             if replace {
-                // Select-all is only safe when the cursor really is in that one-line field:
-                // an app can say yes to the focus and leave it in a document.
+                // Select-all is only safe when the cursor really is in that one-line field, or in
+                // the field that still holds the draft and nothing else: an app can say yes to the
+                // focus and leave the cursor in a document.
                 let check = await freshScreen(keep: false)
                 let cursor = check.elements.first(where: \.focused)
-                replace = cursor.map { $0.role == field.role && $0.label == field.label && $0.canType && SafetyRules.isSingleLine($0) } ?? false
+                replace = cursor.map {
+                    $0.role == field.role && $0.label == field.label && $0.canType && (draft.map { [value = $0.value] in $0 == value } ?? SafetyRules.isSingleLine($0))
+                } ?? false
+                if !replace, draft != nil { throw MacControlError("The cursor could not be put in \(ScreenWords.name(field)), so its text was not replaced.") }
             }
         }
         if replace { try await mac.key("cmd+a") }
         try checkStop()
         try await mac.type(text)
         typedTail = String((typedTail + text).suffix(160))
+    }
+
+    /// A field, as the same field is known again later: by its app, kind and name.
+    static func fieldKey(_ field: ScreenElement, _ screen: ScreenSnapshot) -> String {
+        "\(screen.bundleID)|\(field.role.lowercased())|\(field.label.lowercased())"
     }
 
     private static func place(_ field: ScreenElement?) -> String {

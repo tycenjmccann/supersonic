@@ -28,7 +28,8 @@ extension AgentSession {
             state.currentTool = task
             state.race = race
         }
-        let result = await race.first(of: task, limit: options.toolLimit)
+        // A drawing is a model's thinking and then the pen's travel: it gets longer than a click.
+        let result = await race.first(of: task, limit: call.name == "draw" ? max(options.toolLimit, options.drawLimit) : options.toolLimit)
         let ended = clockNow()
         await voice.sendToolResult(call, result: result)
         let sent = clockNow()
@@ -63,9 +64,16 @@ extension AgentSession {
     func tick() async {
         let now = clockNow()
         let playing = audio.isPlaying
+        // A speaker that never reports its voice as heard would hold "speaking" for ever, and
+        // with it every note waiting to be said (seen live: a video's answer never came).
+        let stuck = lock.withLock { state.running && state.modelTalking && playing && now - state.lastAudioAt > options.speakerPatience }
+        if stuck {
+            audio.flush()
+            trace(.info("the speaker did not finish its voice: it was emptied"))
+        }
         let note = change { s -> String? in
             guard s.running, !s.connecting else { return nil }
-            if s.modelTalking, !playing, now - s.lastAudioAt > options.playbackHold {
+            if s.modelTalking, !playing || stuck, now - s.lastAudioAt > options.playbackHold {
                 s.modelTalking = false
                 s.lastModelVoiceAt = now
             }
@@ -78,7 +86,7 @@ extension AgentSession {
             if s.status.doing == "Stopped", s.toolsInFlight == 0, now - s.turnTouched > 1.5 { s.status.doing = "" }
             // A note goes in only into silence: the user quiet, no tool running,
             // no reply owed or under way, and the speaker run dry.
-            guard !s.notes.isEmpty, s.status.error == nil, !s.quiet, !s.userTalking, !s.modelTalking, !playing, s.toolsInFlight == 0,
+            guard !s.notes.isEmpty, s.status.error == nil, !s.quiet, !s.userTalking, !s.modelTalking, !playing || stuck, s.toolsInFlight == 0,
                 !s.awaiting, !s.turnOpen, now - s.lastUserVoiceAt >= options.noteQuiet,
                 now - s.lastModelVoiceAt >= min(0.3, options.noteQuiet)
             else { return nil }

@@ -25,6 +25,23 @@ import Testing
         await rig.session.stop()
     }
 
+    @Test func aSpeakerThatNeverFinishesIsEmptiedSoWhatWaitsCanBeSaid() async {
+        // Seen live: the speaker never reported its last voice as heard. The app showed
+        // "speaking" for 103 seconds and a video's answer, waiting as a note, was never said.
+        let rig = await SessionRig().started()
+        rig.modelSays("It will take a moment.")
+        await rig.caughtUp()
+        rig.session.note("The video has been watched.")
+        await rig.pass(44)
+        #expect(rig.voice.texts.isEmpty && !rig.audio.log.contains("flush") && rig.session.status.phase == .speaking)
+        await rig.pass(2)
+        #expect(rig.audio.log.contains("flush") && rig.session.status.phase != .speaking)
+        #expect(rig.traces.all.contains(.info("the speaker did not finish its voice: it was emptied")))
+        await rig.pass(1.5)
+        #expect(rig.voice.texts == ["[SuperSonic note] The video has been watched."])
+        await rig.session.stop()
+    }
+
     @Test func aNoteWaitsWhileTheUserIsTalkingAndForASecondAfter() async {
         let rig = await SessionRig().started()
         rig.voice.emit(.userSpeaking(true))
@@ -251,7 +268,7 @@ import Testing
         let began = rig.clock.now
         rig.voice.emit(.toolCall(call("click", ["target": "close"], id: "held")))
         await rig.idle()
-        #expect(rig.voice.results == [#"held {"did":"Clicked the button <<<Close>>>.","ok":true}"#])
+        #expect(rig.voice.results == [#"held {"app":"<<<Directory>>>","did":"Clicked the button <<<Close>>>.","ok":true}"#])
         // The press waited until the hands had been still for half a second on the clock.
         let waited = rig.clock.now - began
         #expect(waited > 0.5 - 1e-6 && waited < 0.6)

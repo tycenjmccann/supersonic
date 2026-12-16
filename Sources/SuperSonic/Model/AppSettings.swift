@@ -41,6 +41,8 @@ struct SessionConfig: Equatable, Sendable {
     var voice: String
     /// Nil leaves the choice of vision model to SonicKit.
     var visionModel: String?
+    /// The user's own notes about their Mac, told to the voice model with its instructions.
+    var notes = ""
 }
 
 @MainActor
@@ -59,6 +61,8 @@ final class AppSettings: ObservableObject {
         static let awsConfirmed = "onboarding.awsConfirmed"
         /// True: each session writes a log file on this Mac. Off unless the user turns it on.
         static let sessionLog = "log.sessions"
+        /// What the user wants SuperSonic to know about this Mac, in their words.
+        static let notes = "notes"
         static func asked(_ step: OnboardingStep) -> String { "onboarding.asked.\(step.rawValue)" }
     }
 
@@ -80,6 +84,8 @@ final class AppSettings: ObservableObject {
     @Published var awsConfirmed: Bool { didSet { store.set(awsConfirmed, for: Key.awsConfirmed) } }
     /// What the switch in Settings shows. A session asks `sessionLogIsOn` instead, so that the stored value counts.
     @Published var keepsSessionLog: Bool { didSet { store.set(keepsSessionLog, for: Key.sessionLog) } }
+    /// What the box in Settings shows. A session asks `notesNow` instead, so that the stored value counts.
+    @Published var notes: String { didSet { store.set(notes.isEmpty ? nil : notes, for: Key.notes) } }
 
     /// Shown, not edited, in Settings. Change one with
     /// `defaults write app.supersonic.mac hotkey.toggle "ctrl+shift+s"` (and `hotkey.mute`), then start the app again.
@@ -105,6 +111,7 @@ final class AppSettings: ObservableObject {
         onboardingFinished = store.bool(Key.finished)
         awsConfirmed = store.bool(Key.awsConfirmed)
         keepsSessionLog = store.bool(Key.sessionLog)
+        notes = store.string(Key.notes) ?? ""
 
         var problem: String?
         func hotkey(_ key: String, fallback: Hotkey) -> Hotkey {
@@ -139,8 +146,12 @@ final class AppSettings: ObservableObject {
     }
 
     var session: SessionConfig {
-        SessionConfig(aws: aws, voice: Catalog.voice(voice), visionModel: Catalog.visionModel(visionModel))
+        SessionConfig(aws: aws, voice: Catalog.voice(voice), visionModel: Catalog.visionModel(visionModel), notes: notesNow)
     }
+
+    /// The notes the session that is starting now is given. Read from the store each time, so a change made
+    /// outside the app (`defaults write app.supersonic.mac notes "..."`) counts from the next Start.
+    var notesNow: String { (store.string(Key.notes) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Whether macOS has already been asked for a permission. After the
     /// first time it will not show its prompt again, so the window's words

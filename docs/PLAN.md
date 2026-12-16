@@ -54,6 +54,10 @@ Few tools, because a voice model chooses better among few. The times are what th
 | `open` | Open an app or a web address | 0.3 to 1 s |
 | `look` | Ask a question about a screenshot | 1 to 2 s |
 
+`type` adds to what a field holds; with `replace` it rewrites a draft, and only text SuperSonic typed itself is ever replaced. A step the model sends a second time while its results are still coming back is not done twice.
+
+`see`, `click`, `type`, `press` and `scroll` take an optional `app`: the app the step is for, when you name one ("in the terminal"). The tool then looks at what is in front, brings that app forward if it is another one, checks that it came, and only then acts. Every result names the app it happened in. The voice model sends steps ahead of their results, so without this a step lands in whatever window is in front.
+
 ## Where the ideas came from
 
 SuperSonic began as work on a Nova Sonic voice mode for [Freefall](https://github.com/walidboulanouar/freefall), an open-source voice agent for the Mac that works with many models and in several modes. SuperSonic does one thing, one model on one stream in one app, so it is a much smaller program with a different shape. What it owes:

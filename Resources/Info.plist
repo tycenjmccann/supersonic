@@ -40,6 +40,9 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<!-- Shown by macOS when it asks whether SuperSonic may control QuickTime Player. -->
+	<key>NSAppleEventsUsageDescription</key>
+	<string>SuperSonic asks QuickTime Player to open a video at the moment you asked for and play it from there.</string>
 	<!-- Shown by macOS when it asks for the microphone. -->
 	<key>NSMicrophoneUsageDescription</key>
 	<string>SuperSonic listens through the microphone while a session is on, so you can talk to it. Your voice goes to Amazon Bedrock in your own AWS account and nowhere else.</string>

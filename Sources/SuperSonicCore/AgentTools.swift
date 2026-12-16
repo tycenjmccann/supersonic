@@ -7,12 +7,20 @@ import SuperSonicTypes
 public enum AgentTools {
     public static let all: [ToolSpec] = [see, click, type, press, scroll, open, look]
 
+    /// Which app a step is for. The tool brings it to the front and checks it came before it
+    /// acts: the model sends steps ahead of their results, and without this a step lands in
+    /// whatever is in front (seen live: a shell command typed into Safari's address bar).
+    static let app: JSONValue = [
+        "type": "string",
+        "description": "The app this is for, only when the user names it (\"Terminal\", \"Safari\"). It is brought to the front first. Leave out for the app in front.",
+    ]
+
     public static let see = ToolSpec(
         name: "see",
         description: "Read the screen: the app and window in front and the things in it (buttons, fields, links, text), each with a handle such as e12. Instant.",
         schema: [
             "type": "object",
-            "properties": [:],
+            "properties": ["app": app],
         ]
     )
 
@@ -35,6 +43,7 @@ public enum AgentTools {
                     "type": "boolean",
                     "description": "True to double-click, for opening a file or folder.",
                 ],
+                "app": app,
             ],
         ]
     )
@@ -57,6 +66,11 @@ public enum AgentTools {
                     "type": "boolean",
                     "description": "True to press Return after typing. Only when the user asked to search, go, enter or send.",
                 ],
+                "replace": [
+                    "type": "boolean",
+                    "description": "True to put this text in place of what you typed into the field before: for rewriting a draft. Leave out to add to what is there.",
+                ],
+                "app": app,
             ],
             "required": ["text"],
         ]
@@ -72,6 +86,7 @@ public enum AgentTools {
                     "type": "string",
                     "description": "One key or shortcut: \"return\", \"escape\", \"tab\", \"cmd+w\", \"cmd+shift+t\".",
                 ],
+                "app": app,
             ],
             "required": ["keys"],
         ]
@@ -92,6 +107,7 @@ public enum AgentTools {
                     "enum": ["little", "page", "end"],
                     "description": "How far: a little, a page (the default), or all the way to the end.",
                 ],
+                "app": app,
             ],
             "required": ["direction"],
         ]

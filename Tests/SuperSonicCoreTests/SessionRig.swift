@@ -20,7 +20,10 @@ struct SessionRig {
     let traces = Box<AgentTrace>()
     private let marks = Box<Int>()
 
-    init(_ screen: ScreenSnapshot = Screens.directory, _ configure: (inout AgentOptions) -> Void = { _ in }) {
+    init(
+        _ screen: ScreenSnapshot = Screens.directory, video: VideoParts? = nil, drawing: DrawParts? = nil,
+        _ configure: (inout AgentOptions) -> Void = { _ in }
+    ) {
         var options = AgentOptions()
         options.runner = .instant
         options.clock = clock.agentClock
@@ -28,7 +31,7 @@ struct SessionRig {
         options.levelEvery = 0
         configure(&options)
         mac = FakeMac(screen, clock: clock)
-        session = AgentSession(voice: voice, audio: audio, mac: mac, sight: sight, options: options)
+        session = AgentSession(voice: voice, audio: audio, mac: mac, sight: sight, video: video, drawing: drawing, options: options)
         let statuses = self.statuses, traces = self.traces
         session.onStatus = { statuses.add($0) }
         session.onTrace = { traces.add($0) }

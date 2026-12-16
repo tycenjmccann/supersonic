@@ -2,6 +2,7 @@
 // the model that asks macOS, against stand-in permissions. Each of the
 // onboarding checks protects against a bug the app this one replaces had.
 import Foundation
+import SuperSonicCore
 import SuperSonicTypes
 
 extension SelfTest {
@@ -36,6 +37,22 @@ extension SelfTest {
         t.check(!late.sessionLogIsOn, "a change made outside the app counts at the next Start")
         late.refreshSessionLog()
         t.check(!late.keepsSessionLog, "and shows in Settings when it is opened")
+
+        t.check(fresh.notes.isEmpty && fresh.session.notes.isEmpty, "no notes unless the user writes some")
+        let noted = MemoryStore()
+        let writer = AppSettings(store: noted)
+        writer.notes = "My browser is Chrome."
+        t.equal(noted.string("notes"), "My browser is Chrome.", "the key is notes")
+        t.equal(writer.session.notes, "My browser is Chrome.", "the next session is given the notes")
+        noted.set("  Use the tool called build-it.\n", for: "notes")
+        t.equal(writer.session.notes, "Use the tool called build-it.", "a change made outside the app counts at the next Start, tidied")
+        t.equal(AppSettings(store: noted).notes, "  Use the tool called build-it.\n", "and Settings shows what is stored")
+        t.check(CompositionRoot.agentOptions(writer.session).spec(video: false).system.hasSuffix("Use the tool called build-it."), "the agent is told the notes")
+        t.check(CompositionRoot.agentOptions(writer.session).spec(video: true).system.hasSuffix("Use the tool called build-it."), "last, after the video tools' section too")
+        writer.notes = ""
+        t.check(!noted.keys.contains("notes"), "emptied notes are not stored at all")
+        t.equal(CompositionRoot.agentOptions(writer.session).spec(video: true).system, AgentOptions().spec(video: true).system, "and without notes it is told the shipped instructions alone")
+        t.check(CompositionRoot.videoFolder.path.hasSuffix("/Movies/SuperSonic"), "recordings and cuts go to a SuperSonic folder in Movies")
 
         fresh.awsProfile = "demo"
         fresh.awsRegion = "eu-north-1"
